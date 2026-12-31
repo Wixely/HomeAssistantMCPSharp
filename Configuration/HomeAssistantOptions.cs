@@ -4,6 +4,12 @@ public sealed class HomeAssistantOptions
 {
     public const string SectionName = "HomeAssistant";
 
+    public bool EnableMediaLibrary { get; set; } = true;
+    public Dictionary<string, string> PreferredPlayers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> DeviceAliases { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? AnnouncementTtsEntity { get; set; }
+    public string? AnnouncementVoice { get; set; }
+
     /// <summary>Base URL of the Home Assistant instance (e.g. http://homeassistant.local:8123/).</summary>
     public string BaseUrl { get; set; } = "http://homeassistant.local:8123/";
 

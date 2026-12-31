@@ -5,8 +5,13 @@ using Microsoft.Extensions.Options;
 
 namespace HomeAssistantMCPSharp.Services;
 
+public interface IHomeAssistantCommands
+{
+    Task<JsonElement> SendCommandAsync(IReadOnlyDictionary<string, object?> command, CancellationToken ct = default);
+}
+
 /// <summary>Bounded request/response client for Home Assistant's authenticated WebSocket API.</summary>
-public sealed class HomeAssistantWebSocketClient
+public sealed class HomeAssistantWebSocketClient : IHomeAssistantCommands
 {
     private const int MaxMessageBytes = 8 * 1024 * 1024;
     private readonly HomeAssistantOptions _options;
@@ -25,6 +30,9 @@ public sealed class HomeAssistantWebSocketClient
         IReadOnlyDictionary<string, object?> command,
         CancellationToken ct = default)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.RequestTimeoutSeconds, 1, 120)));
+        ct = deadline.Token;
         var baseUri = new Uri(string.IsNullOrWhiteSpace(_options.BaseUrl)
             ? "http://homeassistant.local:8123/"
             : _options.BaseUrl);
@@ -57,8 +65,7 @@ public sealed class HomeAssistantWebSocketClient
         var auth = await ReceiveJsonAsync(socket, ct);
         if (IsMessageType(auth, "auth_invalid"))
         {
-            var message = auth.TryGetProperty("message", out var value) ? value.GetString() : "invalid access token";
-            throw new InvalidOperationException($"Home Assistant WebSocket authentication failed: {message}");
+            throw new InvalidOperationException("Home Assistant WebSocket authentication failed.");
         }
 
         if (!IsMessageType(auth, "auth_ok"))
@@ -82,7 +89,7 @@ public sealed class HomeAssistantWebSocketClient
 
             if (!message.TryGetProperty("success", out var success) || !success.GetBoolean())
             {
-                throw new InvalidOperationException($"Home Assistant WebSocket command failed: {ReadError(message)}");
+                throw new InvalidOperationException("Home Assistant rejected the WebSocket command.");
             }
 
             return message.TryGetProperty("result", out var result) ? result.Clone() : default;
@@ -131,21 +138,4 @@ public sealed class HomeAssistantWebSocketClient
     private static bool IsMessageType(JsonElement message, string type) =>
         message.TryGetProperty("type", out var messageType) &&
         string.Equals(messageType.GetString(), type, StringComparison.OrdinalIgnoreCase);
-
-    private static string ReadError(JsonElement message)
-    {
-        if (!message.TryGetProperty("error", out var error))
-        {
-            return "unknown error";
-        }
-
-        if (error.ValueKind != JsonValueKind.Object)
-        {
-            return error.ToString();
-        }
-
-        var code = error.TryGetProperty("code", out var codeValue) ? codeValue.GetString() : null;
-        var text = error.TryGetProperty("message", out var messageValue) ? messageValue.GetString() : null;
-        return string.IsNullOrWhiteSpace(code) ? text ?? "unknown error" : $"{code}: {text}";
-    }
 }

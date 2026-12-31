@@ -10,22 +10,17 @@ namespace HomeAssistantMCPSharp.Tools;
 /// Listing / state inspection is derived from GET /api/states (the documented
 /// media_player attributes). Transport and play_media go via POST /api/services/media_player/*.
 /// TTS uses POST /api/services/tts/speak.
-///
-/// Note: browsing a media library (media_player.browse_media) is a WebSocket-only
-/// command in Home Assistant — it isn't reachable from the REST API, so this tool
-/// surface is limited to listing players, inspecting their state, and playing a
-/// known media_content_id / URL.
 /// </summary>
 [McpServerToolType]
-public static class MediaTools
+public static partial class MediaTools
 {
     // ---- listing & inspection ------------------------------------------
 
     [McpServerTool(Name = "ha_list_media_players"),
-     Description("List every media_player entity with current state, friendly name, currently-playing title/artist, volume, source, and source_list. Derived from GET /api/states.")]
+     Description("List permitted players with state, name, title, artist, volume and source. Supply limit for paging. Use ha_find_devices for aliases and rooms.")]
     public static async Task<string> ListMediaPlayers(
         HomeAssistantService svc,
-        [Description("Optional state filter: 'playing', 'paused', 'idle', 'on', 'off'. Case-insensitive.")] string? stateFilter = null,
+        [Description("Optional state filter: 'playing', 'paused', 'idle', 'on', 'off'. Case-insensitive.")] string? stateFilter = null, int offset = 0, int? limit = null,
         CancellationToken ct = default)
     {
         if (!svc.Options.EnableStates) throw new InvalidOperationException("State tools are disabled.");
@@ -37,7 +32,7 @@ public static class MediaTools
         {
             if (!el.TryGetProperty("entity_id", out var idEl)) continue;
             var entityId = idEl.GetString();
-            if (entityId is null || !entityId.StartsWith("media_player.", StringComparison.OrdinalIgnoreCase)) continue;
+            if (entityId is null || !svc.Permitted(entityId) || !entityId.StartsWith("media_player.", StringComparison.OrdinalIgnoreCase)) continue;
 
             var state = el.TryGetProperty("state", out var s) ? s.GetString() : null;
             if (stateFilter is not null && !string.Equals(state, stateFilter, StringComparison.OrdinalIgnoreCase))
@@ -45,7 +40,7 @@ public static class MediaTools
 
             rows.Add(ProjectMediaPlayer(entityId, state, el));
         }
-        return JsonOpts.Serialize(rows);
+        return limit != null || offset != 0 ? ToolData.Page(rows, offset, limit ?? 8) : JsonOpts.Serialize(rows);
     }
 
     [McpServerTool(Name = "ha_get_media_player"),
@@ -56,7 +51,7 @@ public static class MediaTools
         CancellationToken ct = default)
     {
         if (!svc.Options.EnableStates) throw new InvalidOperationException("State tools are disabled.");
-        svc.EnsureEntityAllowed(entityId);
+        svc.Require(entityId, "media_player");
         var json = await svc.GetJsonAsync($"api/states/{Uri.EscapeDataString(entityId)}", ct);
         var state = json.ValueKind == JsonValueKind.Object && json.TryGetProperty("state", out var s) ? s.GetString() : null;
         return JsonOpts.Serialize(ProjectMediaPlayer(entityId, state, json, full: true));
@@ -70,7 +65,7 @@ public static class MediaTools
         CancellationToken ct = default)
     {
         if (!svc.Options.EnableStates) throw new InvalidOperationException("State tools are disabled.");
-        svc.EnsureEntityAllowed(entityId);
+        svc.Require(entityId, "media_player");
         var json = await svc.GetJsonAsync($"api/states/{Uri.EscapeDataString(entityId)}", ct);
 
         string[] sources = Array.Empty<string>();
@@ -97,24 +92,24 @@ public static class MediaTools
     // ---- transport -----------------------------------------------------
 
     [McpServerTool(Name = "ha_media_play_pause"),
-     Description("Toggle play/pause on a media_player entity. Calls media_player.media_play_pause. Requires write mode.")]
+     Description("Toggle only if explicitly requested. Use ha_media_play to resume or ha_play_media for new content. Calls media_player.media_play_pause. Requires write mode.")]
     public static Task<string> MediaPlayPause(HomeAssistantService svc, [Description("media_player entity id.")] string entityId, CancellationToken ct = default)
-        => CallEntityServiceAsync(svc, "ha_media_play_pause", "media_player", "media_play_pause", entityId, null, ct);
+        => Control(svc, entityId, "media_play_pause", null, ct);
 
     [McpServerTool(Name = "ha_media_stop"),
      Description("Stop playback on a media_player. Calls media_player.media_stop. Requires write mode.")]
     public static Task<string> MediaStop(HomeAssistantService svc, [Description("media_player entity id.")] string entityId, CancellationToken ct = default)
-        => CallEntityServiceAsync(svc, "ha_media_stop", "media_player", "media_stop", entityId, null, ct);
+        => Control(svc, entityId, "media_stop", null, ct);
 
     [McpServerTool(Name = "ha_media_next"),
      Description("Skip to the next track on a media_player. Calls media_player.media_next_track. Requires write mode.")]
     public static Task<string> MediaNext(HomeAssistantService svc, [Description("media_player entity id.")] string entityId, CancellationToken ct = default)
-        => CallEntityServiceAsync(svc, "ha_media_next", "media_player", "media_next_track", entityId, null, ct);
+        => Control(svc, entityId, "media_next_track", null, ct);
 
     [McpServerTool(Name = "ha_media_previous"),
      Description("Go to the previous track on a media_player. Calls media_player.media_previous_track. Requires write mode.")]
     public static Task<string> MediaPrevious(HomeAssistantService svc, [Description("media_player entity id.")] string entityId, CancellationToken ct = default)
-        => CallEntityServiceAsync(svc, "ha_media_previous", "media_player", "media_previous_track", entityId, null, ct);
+        => Control(svc, entityId, "media_previous_track", null, ct);
 
     [McpServerTool(Name = "ha_media_volume"),
      Description("Set a media_player's volume 0.0-1.0. Calls media_player.volume_set. Requires write mode.")]
@@ -123,7 +118,7 @@ public static class MediaTools
         [Description("media_player entity id.")] string entityId,
         [Description("Volume level 0.0 (mute) to 1.0 (max).")] double volumeLevel,
         CancellationToken ct = default)
-        => CallEntityServiceAsync(svc, "ha_media_volume", "media_player", "volume_set", entityId,
+        => Control(svc, entityId, "volume_set",
             new Dictionary<string, object?> { ["volume_level"] = Math.Clamp(volumeLevel, 0.0, 1.0) }, ct);
 
     [McpServerTool(Name = "ha_media_select_source"),
@@ -133,34 +128,36 @@ public static class MediaTools
         [Description("media_player entity id.")] string entityId,
         [Description("Source name (must match the entity's available source_list).")] string source,
         CancellationToken ct = default)
-        => CallEntityServiceAsync(svc, "ha_media_select_source", "media_player", "select_source", entityId,
+        => Control(svc, entityId, "select_source",
             new Dictionary<string, object?> { ["source"] = source }, ct);
 
     // ---- play_media ----------------------------------------------------
 
     [McpServerTool(Name = "ha_play_media"),
-     Description("Play a specific media item on a media_player. Calls media_player.play_media. " +
-                 "media_content_id is a URL ('https://...'), a Home Assistant media-source URI ('media-source://media_source/local/song.mp3'), " +
-                 "or an integration-specific id (e.g. Spotify URI). media_content_type is one of 'music', 'video', 'tvshow', 'episode', 'channel', 'playlist', 'url', etc. " +
-                 "Requires write mode.")]
-    public static async Task<string> PlayMedia(
-        HomeAssistantService svc,
-        [Description("media_player entity id, e.g. 'media_player.living_room'.")] string entityId,
-        [Description("Media content id — URL, media-source URI, or integration-specific id.")] string mediaContentId,
-        [Description("Media content type, e.g. 'music', 'video', 'playlist', 'url'.")] string mediaContentType,
-        [Description("Optional enqueue mode: 'play' (default), 'next', 'add', 'replace'.")] string? enqueue = null,
-        [Description("Optional announce flag — interrupts current playback for a short clip when supported.")] bool? announce = null,
-        [Description("Optional extra JSON of integration-specific parameters merged into the service-data.")] string? extraJson = null,
-        CancellationToken ct = default)
+     Description("Start a new track or playlist. Prefer a mediaRef from ha_browse_media, ha_search_media or ha_random_media. Alternatively provide a known mediaContentId and mediaContentType. Use ha_media_play to resume.")]
+    public static async Task<string> PlayMedia(HomeAssistantService svc, McpServer server, MediaReferences refs,
+        string entityId, string? mediaContentId = null, string? mediaContentType = null, string? mediaRef = null,
+        [Description("Queue operation: play, next, add or replace.")] string? enqueue = null,
+        bool? announce = null, string? extraJson = null, CancellationToken ct = default)
     {
         EnsureWriteAndServices(svc, "ha_play_media");
-        svc.EnsureEntityAllowed(entityId);
-
+        svc.Require(entityId, "media_player");
+        string? title = null;
+        if (mediaRef != null)
+        {
+            if (!svc.Options.EnableMediaLibrary || mediaContentId != null || mediaContentType != null)
+                throw new ArgumentException("Use one library reference or a content ID and type.");
+            var item = refs.Resolve(MediaReferences.Session(server), entityId, mediaRef, false);
+            if (item.Library != null) svc.Require(item.Library, "media_player");
+            (mediaContentId, mediaContentType, title) = (item.Id, item.Type, item.Title);
+        }
+        if (string.IsNullOrWhiteSpace(mediaContentId) || string.IsNullOrWhiteSpace(mediaContentType))
+            throw new ArgumentException("Specify mediaRef or both mediaContentId and mediaContentType.");
+        if (enqueue is not (null or "play" or "replace" or "next" or "add")) throw new ArgumentException("Invalid queue operation.");
         var body = new Dictionary<string, object?>
         {
-            ["entity_id"] = entityId,
             ["media_content_id"] = mediaContentId,
-            ["media_content_type"] = mediaContentType,
+            ["media_content_type"] = mediaContentType
         };
         if (!string.IsNullOrWhiteSpace(enqueue)) body["enqueue"] = enqueue;
         if (announce.HasValue) body["announce"] = announce.Value;
@@ -168,10 +165,13 @@ public static class MediaTools
         {
             using var doc = JsonDocument.Parse(extraJson);
             foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name is not ("extra" or "metadata"))
+                    throw new ArgumentException("Only extra and metadata parameters are allowed.");
                 body[prop.Name] = prop.Value.Clone();
+            }
         }
-        var result = await svc.PostJsonAsync("api/services/media_player/play_media", body, ct);
-        return JsonOpts.Serialize(result);
+        return await Control(svc, entityId, "play_media", body, ct, title);
     }
 
     // ---- TTS -----------------------------------------------------------
@@ -189,7 +189,7 @@ public static class MediaTools
         {
             if (!el.TryGetProperty("entity_id", out var idEl)) continue;
             var entityId = idEl.GetString();
-            if (entityId is null || !entityId.StartsWith("tts.", StringComparison.OrdinalIgnoreCase)) continue;
+            if (entityId is null || !svc.Permitted(entityId) || !entityId.StartsWith("tts.", StringComparison.OrdinalIgnoreCase)) continue;
 
             string? friendly = null, defaultLang = null;
             string[] supportedLanguages = Array.Empty<string>();
@@ -229,8 +229,8 @@ public static class MediaTools
         CancellationToken ct = default)
     {
         EnsureWriteAndServices(svc, "ha_speak");
-        svc.EnsureEntityAllowed(ttsEntityId);
-        svc.EnsureEntityAllowed(mediaPlayerEntityId);
+        svc.Require(ttsEntityId, "tts");
+        svc.Require(mediaPlayerEntityId, "media_player");
         if (string.IsNullOrWhiteSpace(message)) throw new ArgumentException("message is required.", nameof(message));
 
         var body = new Dictionary<string, object?>
@@ -326,25 +326,6 @@ public static class MediaTools
             if (item.ValueKind == JsonValueKind.String && item.GetString() is { } s)
                 list.Add(s);
         return list.ToArray();
-    }
-
-    private static async Task<string> CallEntityServiceAsync(
-        HomeAssistantService svc,
-        string toolName,
-        string domain,
-        string service,
-        string entityId,
-        Dictionary<string, object?>? body,
-        CancellationToken ct)
-    {
-        EnsureWriteAndServices(svc, toolName);
-        svc.EnsureEntityAllowed(entityId);
-
-        body ??= new Dictionary<string, object?>();
-        body["entity_id"] = entityId;
-        var path = $"api/services/{Uri.EscapeDataString(domain)}/{Uri.EscapeDataString(service)}";
-        var result = await svc.PostJsonAsync(path, body, ct);
-        return JsonOpts.Serialize(result);
     }
 
     private static void EnsureWriteAndServices(HomeAssistantService svc, string toolName)

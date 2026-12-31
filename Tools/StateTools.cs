@@ -111,7 +111,7 @@ public static class StateTools
             if (prop.Value.ValueKind == JsonValueKind.String)
             {
                 var s = prop.Value.GetString() ?? string.Empty;
-                dict[prop.Name] = s.Length > truncate ? s[..truncate] + "…(truncated)" : s;
+                dict[prop.Name] = JsonOpts.Sensitive(s) ? "[redacted]" : s.Length > truncate ? s[..truncate] + "…(truncated)" : s;
             }
             else
             {

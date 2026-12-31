@@ -94,6 +94,9 @@ public static class Program
             builder.Services.Configure<DevelopmentOptions>(
                 builder.Configuration.GetSection(DevelopmentOptions.SectionName));
             builder.Services.AddSingleton<HomeAssistantWebSocketClient>();
+            builder.Services.AddSingleton<IHomeAssistantCommands>(sp => sp.GetRequiredService<HomeAssistantWebSocketClient>());
+            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<HomeAssistantMCPSharp.Services.MediaReferences>();
             builder.Services.AddSingleton<DashboardYamlService>();
             builder.Services.AddSingleton<ConfigRootTransportFactory>();
             builder.Services.AddSingleton<HomeAssistantDevelopmentService>();
@@ -130,7 +133,7 @@ public static class Program
 
             builder.Services
                 .AddMcpServer()
-                .WithHttpTransport()
+                .WithHttpTransport(o => o.Stateless = false)
                 .WithToolsFromAssembly()
                 .WithResourcesFromAssembly();
 

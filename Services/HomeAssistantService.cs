@@ -167,12 +167,8 @@ public sealed class HomeAssistantService
             var msg = $"Home Assistant returned {(int)resp.StatusCode} {resp.ReasonPhrase} for {method} {path}";
             if (resp.StatusCode == HttpStatusCode.Unauthorized)
                 msg += " — check HomeAssistant:AccessToken";
-            if (!string.IsNullOrWhiteSpace(body)) msg += $": {Truncate(body, 1024)}";
             throw new HttpRequestException(msg);
         }
         return body;
     }
-
-    private static string Truncate(string s, int max)
-        => s.Length <= max ? s : s[..max] + "…(truncated)";
 }
