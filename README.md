@@ -2,13 +2,13 @@
 
 A standalone C# **MCP (Model Context Protocol) server** for **Home Assistant** over Streamable HTTP.
 
-Exposes **105 tools** across state, services, history, registry (areas / floors / labels), media + TTS, automations / scripts / scenes, presence, weather, energy, device health, sun, input helpers, notifications, dashboard YAML editing, and guarded custom-card/integration development.
+Exposes **132 tools** across state, services, history, registry (areas / floors / labels), media + TTS, automations / scripts / scenes, presence, weather, energy, device health, sun, input helpers, notifications, dashboard YAML editing, and guarded custom-card/integration development.
 
 ## Highlights
 
 - HTTP MCP server using the Streamable HTTP transport.
 - **Read-only by default** — every write tool is blocked until `HomeAssistant:ReadOnly` is set to `false`.
-- Per-feature toggles (`EnableStates`, `EnableServices`, `EnableHistory`, `EnableLogbook`, `EnableTemplate`, `EnableConversation`, `EnableCalendar`, `EnableDiagnostics`, `EnableEvents`, `EnableRegistry`, `EnableShortcuts`, `EnableNotifications`, `EnableEnergy`, `EnableDashboardYaml`); plus `EnableCameraSnapshot` (off by default).
+- Per-feature toggles (`EnableStates`, `EnableServices`, `EnableHistory`, `EnableMediaLibrary`, `EnableLogbook`, `EnableTemplate`, `EnableConversation`, `EnableCalendar`, `EnableDiagnostics`, `EnableEvents`, `EnableRegistry`, `EnableShortcuts`, `EnableNotifications`, `EnableEnergy`, `EnableDashboardYaml`); plus `EnableCameraSnapshot` (off by default).
 - Entity and domain allow/deny lists.
 - Home Assistant Lovelace dashboard config can be read as YAML through an MCP resource (`homeassistant://dashboard-yaml`) and edited through write-gated tools.
 - Optional development tools inspect, stage, preview, deploy, verify, and roll back custom cards and integrations through a scoped local or SFTP configuration root.
@@ -123,7 +123,7 @@ Each mutation requires `HomeAssistant:ReadOnly=false`, `Development:EnableInspec
 | `ha_list_tts_engines` | Lists every `tts.*` entity with default language and supported voices. |
 | `ha_speak` | `tts.speak` — speaks `message` on a media_player using a chosen TTS engine. |
 
-> Browsing a media library (`media_player.browse_media`) is WebSocket-only in Home Assistant — not exposed here. Use `ha_play_media` with a known content id, or surface library entries via the HA UI / a Jinja template.
+See [media, device discovery and history](DEVICE-TOOLS.md) for browsing, playback, announcements, verification and recorder queries.
 
 ### Automations, scripts, scenes
 
@@ -275,7 +275,7 @@ Create a long-lived access token in Home Assistant under your **profile → Secu
 | `HomeAssistant:DefaultLogbookHours` | `24` | Default `ha_logbook` window. |
 | `HomeAssistant:AttributeValueTruncate` | `512` | Truncate state-attribute strings longer than this in `ha_list_states` output. |
 | `HomeAssistant:ConversationLanguage` | `en` | Default language for `ha_conversation_process`. |
-| `HomeAssistant:Enable*` | `true` | Per-feature tool toggles: `EnableStates`, `EnableServices`, `EnableHistory`, `EnableLogbook`, `EnableTemplate`, `EnableConversation`, `EnableCalendar`, `EnableDiagnostics`, `EnableEvents`, `EnableRegistry`, `EnableShortcuts`, `EnableNotifications`, `EnableEnergy`, `EnableDashboardYaml`. |
+| `HomeAssistant:Enable*` | `true` | Per-feature tool toggles: `EnableStates`, `EnableServices`, `EnableHistory`, `EnableMediaLibrary`, `EnableLogbook`, `EnableTemplate`, `EnableConversation`, `EnableCalendar`, `EnableDiagnostics`, `EnableEvents`, `EnableRegistry`, `EnableShortcuts`, `EnableNotifications`, `EnableEnergy`, `EnableDashboardYaml`. |
 | `HomeAssistant:LowBatteryThresholdPct` | `20` | Battery percentage at or below which `ha_list_batteries` flags an entity as `low`. |
 | `HomeAssistant:EnableCameraSnapshot` | `false` | Off by default — `camera.snapshot` writes a file on the HA host. |
 | `HomeAssistant:WaitForStatePollSeconds` | `1` | Poll interval used by `ha_wait_for_state`. |
