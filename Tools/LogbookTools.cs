@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using HomeAssistantMCPSharp.Services;
 using ModelContextProtocol.Server;
 
@@ -17,10 +18,10 @@ public static class LogbookTools
         [Description("Optional entity_id to filter on.")] string? entityId = null,
         [Description("Optional ISO-8601 start timestamp. Defaults to (now - DefaultLogbookHours).")] string? startIso = null,
         [Description("Optional ISO-8601 end timestamp.")] string? endIso = null,
-        CancellationToken ct = default)
+        int offset = 0, int? limit = null, CancellationToken ct = default)
     {
         if (!svc.Options.EnableLogbook) throw new InvalidOperationException("Logbook tools are disabled.");
-        if (!string.IsNullOrWhiteSpace(entityId)) svc.EnsureEntityAllowed(entityId);
+        if (!string.IsNullOrWhiteSpace(entityId)) svc.Require(entityId);
 
         var start = string.IsNullOrWhiteSpace(startIso)
             ? DateTimeOffset.UtcNow.AddHours(-Math.Max(1, svc.Options.DefaultLogbookHours)).ToString("o")
@@ -32,7 +33,12 @@ public static class LogbookTools
         if (!string.IsNullOrWhiteSpace(endIso)) query.Add($"end_time={Uri.EscapeDataString(endIso)}");
         if (query.Count > 0) path += "?" + string.Join('&', query);
 
-        var json = await svc.GetJsonAsync(path, ct);
-        return JsonOpts.Serialize(json);
+        using var doc = JsonDocument.Parse(await svc.GetBytesAsync(path, ct: ct));
+        var options = svc.Options;
+        bool restricted = options.AllowedEntities.Count + options.BlockedEntities.Count +
+            options.AllowedDomains.Count + options.BlockedDomains.Count > 0;
+        var rows = doc.RootElement.Items().Where(r => !restricted ||
+            svc.Permitted(r.Text("entity_id")) && (r.Text("context_entity_id") is not string source || svc.Permitted(source))).ToArray();
+        return limit != null || offset != 0 ? ToolData.Page(rows.Reverse().ToArray(), offset, limit ?? 8) : JsonOpts.Serialize(rows);
     }
 }

@@ -10,7 +10,7 @@
     <ApplicationIcon>wmcp.ico</ApplicationIcon>
     <!-- We use an explicit Program.Main; no top-level statements. -->
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>

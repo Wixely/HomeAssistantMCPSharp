@@ -18,13 +18,14 @@ public static class HistoryTools
         [Description("Comma-separated entity_ids to fetch history for.")] string entityIds,
         [Description("Optional ISO-8601 start timestamp. Defaults to (now - DefaultHistoryHours).")] string? startIso = null,
         [Description("Optional ISO-8601 end timestamp. Defaults to now.")] string? endIso = null,
-        [Description("If true, return only the most recent state-change before <end>.")] bool minimalResponse = false,
+        [Description("Omit repeated metadata from intermediate changes. Use ha_last_state_change for the latest transition.")] bool minimalResponse = false,
         [Description("If true, only the significant_changes_only flag is applied (HA-side downsampling).")] bool significantChangesOnly = true,
         CancellationToken ct = default)
     {
         if (!svc.Options.EnableHistory) throw new InvalidOperationException("History tools are disabled.");
         var ids = entityIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var id in ids) svc.EnsureEntityAllowed(id);
+        if (ids.Length == 0) throw new ArgumentException("Supply at least one entity.");
+        foreach (var id in ids) svc.Require(id);
 
         var start = string.IsNullOrWhiteSpace(startIso)
             ? DateTimeOffset.UtcNow.AddHours(-Math.Max(1, svc.Options.DefaultHistoryHours)).ToString("o")
@@ -37,16 +38,19 @@ public static class HistoryTools
         if (minimalResponse) path += "&minimal_response";
         if (significantChangesOnly) path += "&significant_changes_only";
 
-        var json = await svc.GetJsonAsync(path, ct);
+        using var doc = JsonDocument.Parse(await svc.GetBytesAsync(path, ct: ct));
+        var json = doc.RootElement;
 
         // HA returns an array of arrays (one per entity); cap entries per entity to keep payloads sane.
         if (json.ValueKind != JsonValueKind.Array) return JsonOpts.Serialize(json);
         var max = Math.Max(1, svc.Options.MaxHistoryEntries);
         var capped = json.EnumerateArray()
             .Select(series => series.ValueKind == JsonValueKind.Array
-                ? (object)series.EnumerateArray().Take(max).ToList()
+                ? (object)series.EnumerateArray().TakeLast(max).ToList()
                 : series)
             .ToList();
-        return JsonOpts.Serialize(capped);
+        return json.Items().Any(x => x.ValueKind == JsonValueKind.Array && x.GetArrayLength() > max)
+            ? JsonOpts.Serialize(new { truncated = true, newestPerEntity = max, series = capped, next = "ha_state_timeline" })
+            : JsonOpts.Serialize(capped);
     }
 }
